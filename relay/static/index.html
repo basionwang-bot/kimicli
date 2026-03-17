@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kimi Bridge 测试</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.25rem; margin-bottom: 1rem; }
+    .field { margin-bottom: 1rem; }
+    label { display: block; font-weight: 500; margin-bottom: 0.25rem; }
+    input, textarea, button { font-size: 1rem; padding: 0.5rem; }
+    input, textarea { width: 100%; border: 1px solid #ccc; border-radius: 4px; }
+    textarea { min-height: 80px; resize: vertical; }
+    button { cursor: pointer; background: #0066cc; color: white; border: none; border-radius: 4px; padding: 0.5rem 1rem; }
+    button:hover { background: #0052a3; }
+    button:disabled { background: #999; cursor: not-allowed; }
+    .buttons { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    #output { margin-top: 1rem; padding: 1rem; background: #f5f5f5; border-radius: 4px; min-height: 200px; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.9rem; }
+    .status { margin-bottom: 1rem; padding: 0.5rem; border-radius: 4px; font-size: 0.9rem; }
+    .status.connected { background: #d4edda; color: #155724; }
+    .status.disconnected { background: #f8d7da; color: #721c24; }
+    .status.pending { background: #fff3cd; color: #856404; }
+  </style>
+</head>
+<body>
+  <h1>Kimi Bridge 流式对话测试</h1>
+  <div id="status" class="status disconnected">未连接</div>
+  <div class="field">
+    <label for="deviceCode">设备码（Bridge 启动时打印）</label>
+    <input id="deviceCode" type="text" placeholder="例如 a1b2c3d4" />
+  </div>
+  <div class="field">
+    <label for="message">消息</label>
+    <textarea id="message" placeholder="输入要发送给 Kimi 的问题..."></textarea>
+  </div>
+  <div class="buttons">
+    <button id="btnConnect">连接</button>
+    <button id="btnSend" disabled>发送</button>
+    <button id="btnCancel" disabled>取消</button>
+  </div>
+  <div class="field">
+    <label>输出（流式）</label>
+    <div id="output"></div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const deviceCodeEl = document.getElementById('deviceCode');
+    const messageEl = document.getElementById('message');
+    const outputEl = document.getElementById('output');
+    const btnConnect = document.getElementById('btnConnect');
+    const btnSend = document.getElementById('btnSend');
+    const btnCancel = document.getElementById('btnCancel');
+
+    let ws = null;
+
+    function setStatus(text, klass) {
+      statusEl.textContent = text;
+      statusEl.className = 'status ' + klass;
+    }
+
+    function appendOutput(text) {
+      outputEl.textContent += text;
+      outputEl.scrollTop = outputEl.scrollHeight;
+    }
+
+    function clearOutput() {
+      outputEl.textContent = '';
+    }
+
+    btnConnect.addEventListener('click', () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.close();
+        return;
+      }
+      const code = deviceCodeEl.value.trim().toLowerCase();
+      if (!code) {
+        setStatus('请输入设备码', 'disconnected');
+        return;
+      }
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${location.host}/ws/chat?device_code=${encodeURIComponent(code)}`;
+      setStatus('连接中...', 'pending');
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        setStatus('已连接设备: ' + code, 'connected');
+        btnConnect.textContent = '断开';
+        btnSend.disabled = false;
+      };
+      ws.onclose = () => {
+        setStatus('未连接', 'disconnected');
+        btnConnect.textContent = '连接';
+        btnSend.disabled = true;
+        btnCancel.disabled = true;
+        ws = null;
+      };
+      ws.onerror = () => {
+        setStatus('连接失败', 'disconnected');
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'chunk') {
+            appendOutput(msg.content || '');
+          } else if (msg.type === 'done') {
+            appendOutput('\n\n--- 完成 ---\n');
+            btnSend.disabled = false;
+            btnCancel.disabled = true;
+          } else if (msg.type === 'error') {
+            appendOutput('\n[错误] ' + (msg.message || '未知错误') + '\n');
+            btnSend.disabled = false;
+            btnCancel.disabled = true;
+          }
+        } catch (_) {}
+      };
+    });
+
+    btnSend.addEventListener('click', () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const content = messageEl.value.trim();
+      if (!content) return;
+      ws.send(JSON.stringify({ type: 'prompt', content }));
+      appendOutput('\n[你] ' + content + '\n[Kimi] ');
+      btnSend.disabled = true;
+      btnCancel.disabled = false;
+    });
+
+    btnCancel.addEventListener('click', () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ type: 'cancel' }));
+      appendOutput('\n[已取消]\n');
+      btnCancel.disabled = true;
+    });
+  </script>
+</body>
+</html>
